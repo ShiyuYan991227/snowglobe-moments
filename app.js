@@ -22,3 +22,46 @@ function switchTheme(key){const theme=themes[key];if(!theme)return;const old={cx
 document.querySelectorAll('[data-theme]').forEach(b=>b.onclick=()=>switchTheme(b.dataset.theme));
 
 document.querySelectorAll('[data-bg]').forEach(button=>button.onclick=()=>{document.body.dataset.background=button.dataset.bg;document.querySelectorAll('[data-bg]').forEach(b=>{const selected=b===button;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))});document.querySelector('meta[name="theme-color"]').content={day:'#e4eff5',night:'#18243e',sunset:'#f1c4a6',pink:'#efdaee'}[button.dataset.bg]});
+
+let motionEnabled=false,motionPending=false,motionProbe,motionReset;
+const shakeDetector=window.createShakeDetector();
+function resetMotionLook(){clearTimeout(motionReset);$('globe').style.removeProperty('--motion-x');$('globe').style.removeProperty('--motion-y');$('globe').style.removeProperty('--motion-tilt')}
+function motionHint(){if(!flipping&&(!duration||!active))$('hint').textContent=motionEnabled?(duration?'摇一摇手机，开始计时':'摇一摇手机，再看一场雪'):'轻触雪球，摇一场雪'}
+function stopMotion(){window.removeEventListener('devicemotion',handleMotion);motionEnabled=false;clearTimeout(motionProbe);resetMotionLook();shakeDetector.reset();$('motion').setAttribute('aria-pressed','false')}
+function handleMotion(event){
+  if(!motionEnabled||document.hidden)return;
+  const data=[event.acceleration,event.accelerationIncludingGravity].find(a=>a&&['x','y','z'].every(k=>Number.isFinite(a[k])));
+  if(!data)return;
+  clearTimeout(motionProbe);
+  // A running or paused focus session must never be reset by physical movement.
+  if(flipping||(duration>0&&active))return;
+  const linear=event.acceleration;
+  if(linear&&Number.isFinite(linear.x)&&Number.isFinite(linear.y)){
+    const clamp=(v,n)=>Math.max(-n,Math.min(n,v));
+    $('globe').style.setProperty('--motion-x',clamp(linear.x*.3,4)+'px');
+    $('globe').style.setProperty('--motion-y',clamp(-linear.y*.2,3)+'px');
+    $('globe').style.setProperty('--motion-tilt',clamp(linear.x*.2,3)+'deg');
+    clearTimeout(motionReset);motionReset=setTimeout(resetMotionLook,180);
+  }
+  if(shakeDetector.push(event,performance.now())){resetMotionLook();$('globe').onclick()}
+}
+$('motion').onclick=async()=>{
+  if(motionPending)return;
+  if(motionEnabled){stopMotion();$('motion').textContent='开启摇一摇';$('motion').title='允许后，连续来回摇晃手机即可开始';motionHint();return}
+  if(!window.isSecureContext||!window.DeviceMotionEvent){$('motion').textContent='感应不支持';$('motion').title='当前浏览器不支持运动感应，请点击雪球开始';motionHint();return}
+  motionPending=true;
+  window.snowAudio.unlock?.();
+  try{
+    if(typeof window.DeviceMotionEvent.requestPermission==='function'){
+      const result=await window.DeviceMotionEvent.requestPermission();
+      if(result!=='granted'){$('motion').textContent='感应未授权';$('motion').title='请允许动作与方向访问；也可以点击雪球开始';return}
+    }
+    motionEnabled=true;shakeDetector.reset();
+    window.addEventListener('devicemotion',handleMotion,{passive:true});
+    $('motion').textContent='摇一摇 · 开';$('motion').setAttribute('aria-pressed','true');
+    $('motion').title='连续来回摇晃手机开始；计时中不会因摇晃重置。点击关闭感应';motionHint();
+    motionProbe=setTimeout(()=>{if(document.hidden)return;stopMotion();$('motion').textContent='无感应 · 重试';$('motion').title='没有收到手机运动数据，可换手机浏览器重试，或点击雪球开始';motionHint()},5000);
+  }catch{stopMotion();$('motion').textContent='感应不可用';$('motion').title='浏览器没有允许运动感应，仍可点击雪球开始';motionHint()}
+  finally{motionPending=false}
+};
+document.addEventListener('visibilitychange',()=>{shakeDetector.reset();resetMotionLook()});
